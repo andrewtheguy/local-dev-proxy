@@ -2,6 +2,14 @@ name: Release (Manual)
 
 on:
   workflow_dispatch:
+    inputs:
+      mac_runner:
+        description: "Runner for the macOS build: the self-hosted macvm runner, or GitHub's macos-latest when it is down or for a run from a branch other than main"
+        type: choice
+        options:
+          - macvm
+          - macos-latest
+        default: macvm
 
 permissions:
   contents: write
@@ -131,13 +139,23 @@ jobs:
 
   build-macos:
     needs: setup
-    runs-on: macos-latest
+    runs-on: ${{ inputs.mac_runner }}
     steps:
       - uses: actions/checkout@v7
+      # Our own Macs have stable, shared by every job there.
       - uses: dtolnay/rust-toolchain@stable
+        if: runner.environment == 'github-hosted'
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           shared-key: release-macos-arm64
+
+      - name: Restore the cargo target dir (self-hosted runner, restic)
+        # GitHub's cache is unreliable on a self-hosted runner, and GitHub's
+        # runners cannot reach the LAN restic repository: devtools'
+        # claude/github-runners.md, "Build cache".
+        if: runner.environment == 'self-hosted'
+        run: gha-cargo-cache restore release-macos-arm64
 
       - name: Build release
         # Keep in step with LSMinimumSystemVersion in packaging/macos/Info.plist.
@@ -168,6 +186,10 @@ jobs:
           name: release-macos-arm64
           path: dist/local-dev-proxy-macos-arm64.dmg
           if-no-files-found: error
+
+      - name: Save the cargo target dir (self-hosted runner, restic)
+        if: success() && runner.environment == 'self-hosted'
+        run: gha-cargo-cache save release-macos-arm64
 
   build-windows:
     needs: setup

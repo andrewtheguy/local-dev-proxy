@@ -6,6 +6,14 @@ name: Test (Manual)
 # so this cannot share the release jobs' caches.
 on:
   workflow_dispatch:
+    inputs:
+      mac_runner:
+        description: "Runner for the macOS tests: the self-hosted macvm runner, or GitHub's macos-latest when it is down or for a run from a branch other than main"
+        type: choice
+        options:
+          - macvm
+          - macos-latest
+        default: macvm
 
 env:
   CARGO_TERM_COLOR: always
@@ -20,17 +28,27 @@ jobs:
             target: x86_64-unknown-linux-gnu
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-          - os: macos-latest
+          - os: "${{ inputs.mac_runner }}"
             target: aarch64-apple-darwin
           - os: windows-latest
             target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      # Our own Macs have stable, shared by every job there.
       - uses: dtolnay/rust-toolchain@stable
+        if: runner.environment == 'github-hosted'
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           shared-key: test-${{ matrix.target }}
+
+      - name: Restore the cargo target dir (self-hosted runner, restic)
+        # GitHub's cache is unreliable on a self-hosted runner, and GitHub's
+        # runners cannot reach the LAN restic repository: devtools'
+        # claude/github-runners.md, "Build cache".
+        if: runner.environment == 'self-hosted'
+        run: gha-cargo-cache restore test-${{ matrix.target }}
 
       # Slint's text stack links fontconfig on Linux.
       - name: Install Linux build dependencies
@@ -39,3 +57,7 @@ jobs:
 
       - name: Test
         run: cargo test --locked --target ${{ matrix.target }}
+
+      - name: Save the cargo target dir (self-hosted runner, restic)
+        if: success() && runner.environment == 'self-hosted'
+        run: gha-cargo-cache save test-${{ matrix.target }}
